@@ -1,8 +1,8 @@
 # Invoice Ninja MCP server
 
-A standalone [MCP](https://modelcontextprotocol.io) server that exposes the [Invoice Ninja](https://invoiceninja.com) v5 REST API as MCP tools. It runs as a **container sidecar** next to your Invoice Ninja instance: nearly every documented API endpoint is turned into an MCP tool at startup via `FastMCP.from_openapi` (**377 tools** against Invoice Ninja 5.13.43, generated from the spec's 379 documented operations — `storeInvoice`, `getClients`, `showInvoice`, `storeClient`, …; the session endpoints `login`/`logout` are excluded), served over streamable **HTTP** so any MCP client connects to it by URL.
+A standalone [MCP](https://modelcontextprotocol.io) server that exposes the [Invoice Ninja](https://invoiceninja.com) v5 REST API as MCP tools. It runs as a **container sidecar** next to your Invoice Ninja instance: nearly every documented API endpoint is turned into an MCP tool at startup by [Sesamcp](https://sesamcp.marceltov.de) (**376 tools** against Invoice Ninja 5.12.55, generated from the spec's 379 documented operations — `storeInvoice`, `getClients`, `showInvoice`, `storeClient`, …; the session endpoints `login`/`logout` and the file import are excluded), served over streamable **HTTP** so any MCP client connects to it by URL.
 
-Invoice Ninja's published API spec is inaccurate in places (missing fields, wrong types, over-strict required lists), so the generated tools treat it as a hint: request bodies require nothing up front and responses aren't validated against it — Invoice Ninja's own validation errors come back instead. For anything a generated tool can't express, the **`apiRequest`** tool calls any `/api/v1/...` endpoint directly with your token.
+Invoice Ninja's published API spec is inaccurate in places (missing fields, wrong types, over-strict required lists), so the generated tools treat it as a hint: request bodies require nothing up front and responses aren't validated against it — Invoice Ninja's own validation errors come back instead. A field the spec forgot is passed on as it is.
 
 ## Architecture
 
@@ -10,7 +10,7 @@ The **Invoice Ninja MCP server** (this repo) runs as a container sidecar and tal
 
 ## Quick start
 
-**1. Create an API token in Invoice Ninja** — *Settings → Account Management → Integrations → API tokens*. In token mode this is the only credential: the Invoice Ninja MCP server stores no secret and forwards it to Invoice Ninja as `X-API-TOKEN` (alongside a required `X-Requested-With: XMLHttpRequest` header). Each client presents its own token per request.
+**1. Create an API token in Invoice Ninja** — *Settings → Account Management → Integrations → API tokens*. A client that sends it needs nothing else: the server stores no secret for it and forwards it to Invoice Ninja as `X-API-TOKEN` (alongside a required `X-Requested-With: XMLHttpRequest` header). Each client presents its own token per request.
 
 **2. Add the Invoice Ninja MCP server to your Invoice Ninja's `docker-compose.yaml`** — one service, pulling the prebuilt image, so there's nothing to clone or build:
 
@@ -26,8 +26,17 @@ services:
     environment:
       # Service name of your existing InvoiceNinja on the same compose network.
       INVOICENINJA_SERVER_URL: http://invoiceninja:80
+      # The address clients reach this server at: https, or http for localhost.
+      MCP_BASE_URL: http://localhost:8081
+      # openssl rand -hex 32
+      MCP_OAUTH_SECRET: <long random string>
+    volumes:
+      - invoiceninja-mcp:/data
     ports:
       - "8081:8081"
+
+volumes:
+  invoiceninja-mcp:
 ```
 
 Then start it:
@@ -43,7 +52,7 @@ Both services share the compose network, so `invoiceninja` resolves to your exis
 ```bash
 claude mcp add invoiceninja --scope user --transport http \
   http://localhost:8081/mcp \
-  --header "Authorization: YOUR_INVOICENINJA_API_TOKEN"
+  --header "Authorization: Bearer YOUR_INVOICENINJA_API_TOKEN"
 ```
 
 The `--scope user` flag registers the server across **all** your projects. Drop it to fall back to `claude mcp add`'s default **local** scope.
@@ -60,22 +69,21 @@ All configuration is via environment variables:
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `INVOICENINJA_SERVER_URL` | `http://invoiceninja:80` | Base URL of the Invoice Ninja instance, used **as-is** (the spec's own paths already include `/api/v1`, so no suffix is appended). |
+| `INVOICENINJA_SERVER_URL` | required | Base URL of the Invoice Ninja instance, used **as-is** (the spec's own paths already include `/api/v1`, so no suffix is appended). |
 | `MCP_HOST` | `0.0.0.0` | Interface the MCP server binds to. |
 | `MCP_PORT` | `8081` | Port the MCP server listens on. |
-| `MCP_PATH` | `/mcp` | HTTP path the MCP endpoint is served at. |
-| `INVOICENINJA_API_SPEC` | *(unset)* | Path to a fixed OpenAPI spec file; skips the version-matched download (see below). |
 | `MCP_ALLOWED_HOSTS` | *(unset = any)* | Comma-separated `Host` allowlist (DNS-rebinding protection). |
-| `MCP_FETCH_ALLOWED_HOSTS` | *(unset = tool off)* | Comma-separated hosts `attachDocumentFromUrl` may download from over https, e.g. `paperless.example.com`. |
-| `MCP_AUTH_MODE` | *(unset)* | `token`, `oauth` or `both`. Unset means `both` when `MCP_BASE_URL` and `MCP_OAUTH_SECRET` are set, else `token`. |
-| `MCP_BASE_URL` | *(unset)* | Public HTTPS URL clients use to reach the server (the OAuth issuer). `localhost` may use http. |
-| `MCP_OAUTH_SECRET` | *(unset)* | Any long random string. Encrypts the OAuth store at rest at `/data/oauth`. Changing it logs every client out. |
+| `MCP_FETCH_ALLOWED_HOSTS` | *(unset = no `url`)* | Comma-separated hosts the upload tools may download a file from over https, e.g. `paperless.example.com`. |
+| `MCP_FETCH_PRIVATE` | `false` | `true`: such a host may have a private address (a LAN). |
+| `INVOICENINJA_SPEC_WAIT` | `60` | Seconds to wait for Invoice Ninja at startup. |
+| `MCP_BASE_URL` | required | Public HTTPS URL clients use to reach the server (the OAuth issuer). `localhost` may use http. |
+| `MCP_OAUTH_SECRET` | required | Any long random string. Encrypts the OAuth store at rest at `/data/oauth` (a volume writable for user 10001). Changing it logs every client out. |
 
-OAuth login (so app clients connect with only the URL) additionally needs a `/data` volume; see the [docs](https://invoiceninja-mcp.marceltov.de/connecting/).
+Keep a volume at `/data` for the OAuth logins; see the [docs](https://invoiceninja-mcp.marceltov.de/connecting/).
 
 ### Which API spec is used
 
-The tools are generated from the OpenAPI spec that matches **your** Invoice Ninja version. At startup the server reads the instance's version from the `X-APP-VERSION` header of an unauthenticated `/api/v1/ping` and downloads that release's spec from `raw.githubusercontent.com/invoiceninja/invoiceninja/v<version>/openapi/api-docs.yaml`. If that fails (no internet, instance not up, unknown version), it falls back to the bundled spec (currently 5.13.43) and logs a warning. Set `INVOICENINJA_API_SPEC` to pin a file instead, e.g. for offline setups; any Invoice Ninja image contains its own at `/var/www/html/openapi/api-docs.yaml`.
+The tools are generated from the OpenAPI spec that matches **your** Invoice Ninja version. At startup the server reads the instance's version from the `X-APP-VERSION` header of an unauthenticated `/api/v1/ping` and downloads that release's spec from `raw.githubusercontent.com/invoiceninja/invoiceninja/v<version>/openapi/api-docs.yaml`. If that fails (no internet, instance not up, unknown version), it falls back to the bundled spec (5.12.55) and logs a warning. See [Configuration](https://invoiceninja-mcp.marceltov.de/configuration/) for offline setups.
 
 ## TLS / reverse proxy
 
@@ -89,7 +97,7 @@ your-host {
 
 ## Security
 
-The MCP endpoint grants **full access to your Invoice Ninja instance account** — whatever the token's permissions allow. Every request must carry a valid API token in the `Authorization` header; requests with no `Authorization` header at all are rejected with `401` before reaching any tool. The server never validates the token itself — validity is enforced by Invoice Ninja when the forwarded request reaches the actual API call, and in token mode the server holds no secret of its own (in `oauth`/`both` modes it stores OAuth registrations and the tokens it minted, encrypted at rest). The `/health` endpoint is always unauthenticated (used by the container healthcheck).
+The MCP endpoint grants **full access to your Invoice Ninja instance account** — whatever the token's permissions allow. Every request must carry a valid API token in the `Authorization` header; requests with no `Authorization` header at all are rejected with `401` before reaching any tool. The server never validates the token itself — validity is enforced by Invoice Ninja when the forwarded request reaches the actual API call, and the server stores nothing for a client that sends one (for OAuth sign-ins it stores registrations and the tokens it minted, encrypted at rest). The `/health` endpoint is always unauthenticated (used by the container healthcheck).
 
 The token is sent as `X-API-TOKEN` (alongside `X-Requested-With: XMLHttpRequest`) on every call. Over plain HTTP it travels in cleartext, so either keep traffic on a **trusted network** (e.g. a LAN or the Docker network) or put TLS in front.
 
@@ -99,7 +107,7 @@ If the OpenAPI spec cannot be loaded at startup, the server still starts and com
 
 ## How it works
 
-`TokenCaptureMiddleware` requires an `Authorization` header on the MCP path and stashes it in a contextvar; `InvoiceNinjaTokenAuth` reads it on the outgoing call, strips a leading `Bearer ` if present, and sets it as `X-API-TOKEN`, alongside a fixed `X-Requested-With: XMLHttpRequest` header. Validity is enforced by Invoice Ninja itself — this server never validates an API token. In `oauth`/`both` modes an OAuth login with the user's Invoice Ninja email and password mints a per-client token (`MCP: <client>`) that is forwarded the same way.
+No code of its own: the image is [Sesamcp](https://sesamcp.marceltov.de) with [`config/`](config/) in it. A raw token in `Authorization: Bearer` is passed on as `X-API-TOKEN`; an OAuth login with the Invoice Ninja email and password mints a token per client (`MCP: <client>`). Validity is enforced by Invoice Ninja.
 
 ## Contributing
 

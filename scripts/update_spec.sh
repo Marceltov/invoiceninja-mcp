@@ -5,5 +5,5 @@ set -euo pipefail
 version="${1:?usage: $0 <invoiceninja-version>}"
 cd "$(dirname "$0")/.."
 curl -fsSL "https://raw.githubusercontent.com/invoiceninja/invoiceninja/v${version}/openapi/api-docs.yaml" \
-  -o app/invoiceninja-api-docs.yaml
+  -o config/invoiceninja-api-docs.yaml
 echo "Bundled spec updated to InvoiceNinja ${version}."

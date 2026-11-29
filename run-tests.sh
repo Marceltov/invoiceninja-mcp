@@ -38,4 +38,4 @@ echo "== Minting a dev API token =="
 python3 scripts/mint_dev_token.py
 
 echo "== Running tests =="
-( cd app && uv run pytest "$@" )
+uv run pytest "$@"

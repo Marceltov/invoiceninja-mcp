@@ -1,25 +1,24 @@
 """Shared helpers for the live integration tests (see conftest.py for the skip)."""
 
 import asyncio
-import os
 from pathlib import Path
 
 import httpx
 from fastmcp import Client
 from fastmcp.client.transports import StreamableHttpTransport
 
-# app/tests/live/_client.py -> parents: [live, tests, app, <repo root>]
-REPO_ROOT = Path(__file__).resolve().parents[3]
-MCP_URL = os.environ.get("INVOICENINJA_MCP_URL", "http://localhost:8081/mcp")
+# Pinned to the in-repo throwaway stack (docker-compose.yaml). Deliberately NOT overridable from the
+# environment: these tests create and delete clients and invoices, and a developer's shell may carry the
+# URL and token of a real instance.
+REPO_ROOT = Path(__file__).resolve().parents[2]
+MCP_URL = "http://localhost:8081/mcp"
 HEALTH_URL = str(httpx.URL(MCP_URL).copy_with(path="/health", query=None))
+TOKEN_FILE = REPO_ROOT / "invoiceninja.token"
 
 
 def _token() -> str | None:
-    tok = os.environ.get("INVOICENINJA_API_TOKEN")
-    if tok:
-        return tok.strip()
-    token_file = REPO_ROOT / "invoiceninja.token"
-    return token_file.read_text().strip() if token_file.exists() else None
+    """Minted for the dev stack by scripts/mint_dev_token.py."""
+    return TOKEN_FILE.read_text().strip() if TOKEN_FILE.exists() else None
 
 
 TOKEN = _token()
@@ -42,7 +41,7 @@ def stack_reachable() -> bool:
 
 
 def client() -> Client:
-    return Client(StreamableHttpTransport(MCP_URL, headers={"Authorization": TOKEN}))
+    return Client(StreamableHttpTransport(MCP_URL, headers={"Authorization": f"Bearer {TOKEN}"}))
 
 
 def run_async(coro):

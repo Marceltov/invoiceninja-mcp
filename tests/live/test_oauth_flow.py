@@ -36,7 +36,7 @@ async def minted_token_names() -> list[str]:
     """Names of the active tokens in InvoiceNinja, read with the fixture's static
     token. Deleting a token archives it (`archived_at` set), and an archived token
     is refused (403), so only unarchived ones count."""
-    transport = StreamableHttpTransport(url=MCP_URL, headers={"Authorization": TOKEN})
+    transport = StreamableHttpTransport(url=MCP_URL, headers={"Authorization": f"Bearer {TOKEN}"})
     async with Client(transport) as c:
         result = await c.call_tool("getTokens", {})
     return [t["name"] for t in result.structured_content["data"] if not t.get("archived_at")]

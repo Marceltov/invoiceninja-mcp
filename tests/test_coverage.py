@@ -14,26 +14,16 @@ from pathlib import Path
 
 import yaml
 
-_HERE = Path(__file__).resolve()  # app/tests/test_coverage.py
-_LIVE_DIR = _HERE.parent / "live"  # app/tests/live
-_SPEC = _HERE.parents[1] / "invoiceninja-api-docs.yaml"  # app/invoiceninja-api-docs.yaml
-
-# Endpoints intentionally NOT exposed as MCP tools, so they are not tested.
-# login/logout manage InvoiceNinja session tokens; excluded in server.py via
-# a RouteMap (see the build_server comment). FastMCP names generated tools
-# after their spec operationId, which for these two routes is postLogin and
-# getLogout (not "login"/"logout" -- confirm with `grep operationId` near
-# those paths in the spec if this ever needs re-checking).
-_EXCLUDED_OPERATIONS = {"postLogin", "getLogout"}
-# Hand-written tools in server.py that are not spec operations.
-_CUSTOM_TOOLS = {"apiRequest", "attachDocumentFromUrl", "uploadClient"}
+_HERE = Path(__file__).resolve()
+_LIVE_DIR = _HERE.parent / "live"
+_SPEC = _HERE.parents[1] / "config" / "invoiceninja-api-docs.yaml"
 
 # The slice of the 365-operation surface this plan live-tests. Expand this
 # set (and add a matching live test under tests/live/) as coverage grows.
 _TESTED_OPERATIONS = {
     "getClients", "storeClient", "showClient", "updateClient", "deleteClient",
     "storeInvoice", "showInvoice",
-    "uploadClient",
+    "uploadClient", "uploadExpense", "updateQuote", "actionQuote", "storeQuote", "showQuote",
 }
 
 
@@ -62,17 +52,6 @@ def test_tested_operations_all_have_a_live_test():
     assert not uncovered, f"listed as tested but no live test found: {uncovered}"
 
 
-def test_excluded_operations_are_not_registered():
-    import asyncio
-
-    import server
-
-    mcp = server.build_server()
-    names = {t.name for t in asyncio.run(mcp.list_tools())}
-    still_present = sorted(_EXCLUDED_OPERATIONS & names)
-    assert not still_present, f"excluded tools still registered: {still_present}"
-
-
 def test_no_unknown_tool_names_referenced():
     operations = _spec_operation_ids()
     called = set(
@@ -81,7 +60,7 @@ def test_no_unknown_tool_names_referenced():
             "\n".join(p.read_text() for p in _LIVE_DIR.glob("test_*.py")),
         )
     )
-    unknown = sorted(called - operations - _CUSTOM_TOOLS)
+    unknown = sorted(called - operations)
     assert not unknown, f"tests call unknown tool names: {unknown}"
 
 

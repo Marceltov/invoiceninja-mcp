@@ -1,0 +1,124 @@
+# What InvoiceNinja's spec gets wrong for a generated tool (OpenAPI Overlay 1.0).
+overlay: 1.0.0
+info: {title: InvoiceNinja, version: "1"}
+actions:
+  # A file per kind of import, under names no client accepts; importing is done in InvoiceNinja.
+  - target: "$.paths['/api/v1/preimport']"
+    remove: true
+  # Laravel registers every upload as PUT, and PHP reads a multipart form of a POST only.
+  - target: "$.paths.*.post.requestBody.content['multipart/form-data'].schema.properties.documents"
+    remove: true
+  - target: "$.paths.*.post.requestBody.content['multipart/form-data'].schema.properties['documents[]']"
+    remove: true
+  - target: "$.paths.*.post.requestBody.content['multipart/form-data'].schema.properties"
+    update: {_method: {const: PUT}, "documents[]": {type: array, items: {type: string, format: binary}}}
+  # Writes that document no body: the tool would take none, and a call would change nothing. The schema is
+  # the one the sibling operation of the same resource takes.
+  - target: "$.paths['/api/v1/bank_integrations'].post"
+    update: {requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/BankIntegration'}}}}}
+  - target: "$.paths['/api/v1/bank_integrations/{id}'].put"
+    update: {requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/BankIntegration'}}}}}
+  - target: "$.paths['/api/v1/bank_transactions'].post"
+    update: {requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/BankTransaction'}}}}}
+  - target: "$.paths['/api/v1/bank_transactions/{id}'].put"
+    update: {requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/BankTransaction'}}}}}
+  - target: "$.paths['/api/v1/bank_transaction_rules'].post"
+    update: {requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/BankTransactionRule'}}}}}
+  - target: "$.paths['/api/v1/bank_transaction_rules/{id}'].put"
+    update: {requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/BankTransactionRule'}}}}}
+  - target: "$.paths['/api/v1/client_gateway_tokens'].post"
+    update: {requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/ClientGatewayToken'}}}}}
+  - target: "$.paths['/api/v1/client_gateway_tokens/{id}'].put"
+    update: {requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/ClientGatewayToken'}}}}}
+  - target: "$.paths['/api/v1/companies'].post"
+    update: {requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/Company'}}}}}
+  - target: "$.paths['/api/v1/companies/{id}'].put"
+    update: {requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/Company'}}}}}
+  - target: "$.paths['/api/v1/company_gateways'].post"
+    update: {requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/CompanyGateway'}}}}}
+  - target: "$.paths['/api/v1/company_gateways/{id}'].put"
+    update: {requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/CompanyGateway'}}}}}
+  - target: "$.paths['/api/v1/company_users'].post"
+    update: {requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/CompanyUser'}}}}}
+  - target: "$.paths['/api/v1/designs'].post"
+    update: {requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/Design'}}}}}
+  - target: "$.paths['/api/v1/designs/{id}'].put"
+    update: {requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/Design'}}}}}
+  - target: "$.paths['/api/v1/expense_categories'].post"
+    update: {requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/ExpenseCategory'}}}}}
+  - target: "$.paths['/api/v1/expense_categories/{id}'].put"
+    update: {requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/ExpenseCategory'}}}}}
+  - target: "$.paths['/api/v1/expenses'].post"
+    update: {requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/Expense'}}}}}
+  - target: "$.paths['/api/v1/expenses/{id}'].put"
+    update: {requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/Expense'}}}}}
+  - target: "$.paths['/api/v1/group_settings'].post"
+    update: {requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/GroupSetting'}}}}}
+  - target: "$.paths['/api/v1/group_settings/{id}'].put"
+    update: {requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/GroupSetting'}}}}}
+  - target: "$.paths['/api/v1/payment_terms/{id}'].put"
+    update: {requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/PaymentTerm'}}}}}
+  - target: "$.paths['/api/v1/recurring_expenses'].post"
+    update: {requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/RecurringExpense'}}}}}
+  - target: "$.paths['/api/v1/recurring_expenses/{id}'].put"
+    update: {requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/RecurringExpense'}}}}}
+  - target: "$.paths['/api/v1/recurring_quotes'].post"
+    update: {requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/RecurringQuote'}}}}}
+  - target: "$.paths['/api/v1/recurring_quotes/{id}'].put"
+    update: {requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/RecurringQuote'}}}}}
+  - target: "$.paths['/api/v1/subscriptions'].post"
+    update: {requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/Subscription'}}}}}
+  - target: "$.paths['/api/v1/subscriptions/{id}'].put"
+    update: {requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/Subscription'}}}}}
+  - target: "$.paths['/api/v1/task_statuses/{id}'].put"
+    update: {requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/TaskStatus'}}}}}
+  - target: "$.paths['/api/v1/tax_rates/{id}'].put"
+    update: {requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/TaxRate'}}}}}
+  - target: "$.paths['/api/v1/tokens'].post"
+    update: {requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/CompanyToken'}}}}}
+  - target: "$.paths['/api/v1/tokens/{id}'].put"
+    update: {requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/CompanyToken'}}}}}
+  - target: "$.paths['/api/v1/users'].post"
+    update: {requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/User'}}}}}
+  - target: "$.paths['/api/v1/users/{id}'].put"
+    update: {requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/User'}}}}}
+  - target: "$.paths['/api/v1/webhooks'].post"
+    update: {requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/Webhook'}}}}}
+  - target: "$.paths['/api/v1/webhooks/{id}'].put"
+    update: {requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/Webhook'}}}}}
+  - target: "$.paths['/api/v1/credits/{id}'].put"
+    update: {requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/CreditRequest'}}}}}
+  - target: "$.paths['/api/v1/recurring_invoices/{id}'].put"
+    update: {requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/RecurringInvoiceRequest'}}}}}
+  - target: "$.paths['/api/v1/invoices/{id}'].put"
+    update: {requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/InvoiceRequest'}}}}}
+  - target: "$.paths['/api/v1/payments/{id}'].put"
+    update: {requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/PaymentRequest'}}}}}
+  # Documented as one HTML string; InvoiceNinja stores and returns the parts.
+  - target: "$.components.schemas.Design.properties.design"
+    remove: true
+  - target: "$.components.schemas.Design.properties"
+    update:
+      design:
+        description: Template parts; `includes` holds the <style> block.
+        type: object
+        properties: {includes: {type: string}, header: {type: string}, body: {type: string}, product: {type: string}, task: {type: string}, footer: {type: string}}
+  # Every document carries its design, and InvoiceNinja accepts it on write.
+  - target: "$.components.schemas.CreditRequest.properties"
+    update: {design_id: {type: string, description: Hashed ID of the design to render this document with.}}
+  - target: "$.components.schemas.InvoiceRequest.properties"
+    update: {design_id: {type: string, description: Hashed ID of the design to render this document with.}}
+  - target: "$.components.schemas.PurchaseOrderRequest.properties"
+    update: {design_id: {type: string, description: Hashed ID of the design to render this document with.}}
+  - target: "$.components.schemas.QuoteRequest.properties"
+    update: {design_id: {type: string, description: Hashed ID of the design to render this document with.}}
+  - target: "$.components.schemas.RecurringInvoiceRequest.properties"
+    update: {design_id: {type: string, description: Hashed ID of the design to render this document with.}}
+  - target: "$.components.schemas.RecurringQuote.properties"
+    update: {design_id: {type: string, description: Hashed ID of the design to render this document with.}}
+  # `required` is unreliable (updateQuote wants a due date, for quotes that have none), and InvoiceNinja
+  # validates every body itself, with real messages.
+  - target: "$.components.schemas.*.required"
+    remove: true
+  - target: "$.paths.*.*.requestBody.content['application/json'].schema.required"
+    remove: true

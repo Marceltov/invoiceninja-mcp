@@ -113,6 +113,12 @@ jobs:
               environment:
                 # Service name of your existing InvoiceNinja on the same compose network.
                 INVOICENINJA_SERVER_URL: http://invoiceninja:80
+                # The address clients reach this server at: https, or http for localhost.
+                MCP_BASE_URL: http://localhost:8081
+                # openssl rand -hex 32
+                MCP_OAUTH_SECRET: <long random string>
+              volumes:
+                - invoiceninja-mcp:/data
               ports:
                 - "8081:8081"
           ```
@@ -128,7 +134,7 @@ jobs:
           ```bash
           claude mcp add invoiceninja --scope user --transport http \
             http://invoiceninja-mcp-hostname-or-ip:8081/mcp \
-            --header "Authorization: YOUR_INVOICENINJA_API_TOKEN"
+            --header "Authorization: Bearer YOUR_INVOICENINJA_API_TOKEN"
           ```
 
           Full guide: [README](https://github.com/Marceltov/invoiceninja-mcp/blob/__TAG__/README.md#quick-start)

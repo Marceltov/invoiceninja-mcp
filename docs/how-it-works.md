@@ -1,33 +1,18 @@
 # How it works
 
-The whole server is one module, `app/server.py`.
+This server has no code of its own: its image is [Sesamcp](https://sesamcp.marceltov.de) with `config/` in it.
 
 ## Startup
 
-`main()` picks the spec (see [Configuration](configuration.md#which-api-spec-is-used)), patches it in memory (`_patch_missing_request_bodies`, `_patch_design_schema`, `_patch_request_bodies` — no-ops where upstream is already correct), then `FastMCP.from_openapi` generates one tool per operation. If the spec can't be loaded, `build_error_server()` serves a lone `startup_error` tool.
+Sesamcp picks the spec (see [Configuration](configuration.md#which-api-spec-is-used)), applies `overlay.yaml`, and makes one tool per operation. A missing variable or a wrong config stops the container with the reason in its log; when no spec can be loaded, a lone `startup_error` tool says so.
 
-## Token pass-through
+## API token
 
-```mermaid
-sequenceDiagram
-    participant C as MCP client
-    participant M as TokenCaptureMiddleware
-    participant T as FastMCP tool
-    participant A as InvoiceNinjaTokenAuth
-    participant I as InvoiceNinja
-    C->>M: request + Authorization header
-    M->>M: 401 if header missing, else store in contextvar
-    M->>T: call tool
-    T->>A: outgoing httpx request
-    A->>I: X-API-TOKEN + X-Requested-With: XMLHttpRequest
-```
-
-1. `TokenCaptureMiddleware` (pure ASGI) requires `Authorization` on the MCP path and stashes it in a contextvar.
-2. `InvoiceNinjaTokenAuth` (an `httpx2.Auth`) reads it on the outgoing call, strips a leading `Bearer `, and sets `X-API-TOKEN`, plus the fixed `X-Requested-With` header Invoice Ninja's docs require.
+A client that sends an Invoice Ninja API token as `Authorization: Bearer` has it passed on as `X-API-TOKEN`, with the `X-Requested-With` header Invoice Ninja's docs require. Nothing is stored.
 
 ## OAuth
 
-In `oauth` and `both` modes the server is also an authorization server, provided by [Sesamcp](https://github.com/Marceltov/sesamcp)'s sign-in, with an encrypted file store under `/data/oauth`. This server supplies the login check and the token clean-up; the library supplies the rest, including revocation for public clients such as claude.ai, a short delay after each failed login and login links that end after 5 failures.
+The server is also an authorization server, with an encrypted file store under `/data/oauth`. The config describes the login and the token clean-up; Sesamcp does the rest, including revocation for public clients such as claude.ai, a short delay after each failed login and login links that end after 5 failures.
 
 ```mermaid
 sequenceDiagram
@@ -48,14 +33,14 @@ sequenceDiagram
     M-->>U: redirect with code and iss
     U->>C: code
     C->>M: POST /token with PKCE
-    M-->>C: inmcp_ access token
+    M-->>C: sesamcp_ access token
     C->>M: tool call
     M->>I: X-API-TOKEN minted token
 ```
 
 1. An unauthenticated request gets `401` with a `resource_metadata` pointer. The client discovers the endpoints and registers itself (Dynamic Client Registration).
 2. `/authorize` hands the user to `/login`, where Invoice Ninja checks the credentials. The server mints a per-client token with the session token and never calls `/logout`.
-3. The redirect carries the authorization code and `iss`. The client exchanges the code (PKCE) for an `inmcp_` access token and a refresh token.
+3. The redirect carries the authorization code and `iss`. The client exchanges the code (PKCE) for an `sesamcp_` access token and a refresh token.
 4. On a tool call the server maps the access token to the minted Invoice Ninja token and sends it as `X-API-TOKEN`.
 
-`resolve_auth_mode()` picks `token`, `oauth` or `both` from the environment, and `wrap_app()` assembles the ASGI stack for it. In both `oauth` and `both`, `UploadAuthMiddleware` gates the plain-HTTP `/upload/{entity}/{id}` route with the same bearer. Only in `both` does `BearerPrefixMiddleware` add `Bearer ` to raw tokens so FastMCP can parse them.
+The plain-HTTP `/upload/…` route is behind the same sign-in.

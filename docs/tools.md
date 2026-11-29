@@ -2,54 +2,32 @@
 
 ## Generated tools
 
-Each documented API operation becomes a tool named after its `operationId`: `getClients`, `storeClient`, `showInvoice`, `updateQuote`, `deleteExpense`, `getARSummaryReport`, and so on. Only `login` and `logout` are excluded — they manage session tokens, and an MCP client already authenticates via the header (logout would invalidate its own credential).
+Each documented API operation becomes a tool named after its `operationId`: `getClients`, `storeClient`, `showInvoice`, `updateQuote`, `deleteExpense`, `getARSummaryReport`, and so on. Only `login` and `logout`, and the file import (`preimport`), are excluded: the first two manage session tokens, and an MCP client already authenticates via the header (logout would invalidate its own credential).
 
 Invoice Ninja's published spec is inaccurate in places, so it is treated as a **hint**: request bodies require nothing up front and responses aren't validated. Invoice Ninja's own validation errors come back instead. See [ADR 0002](adr/0002-treat-openapi-spec-as-hints.md).
 
-## `apiRequest`
+## Fields the spec leaves out
 
-The escape hatch for fields or endpoints a generated tool can't express. Undeclared arguments are silently dropped by generated tools, so use this when a field is missing from the spec.
+A generated tool takes any further field and passes it on in the JSON body, so a field the spec forgot (`po_number` on a quote, `footer`, …) is simply sent by its Invoice Ninja name. Invoice Ninja's validation message comes back when it refuses one.
 
-| Argument | Description |
-| --- | --- |
-| `method` | HTTP method (`GET`, `POST`, `PUT`, `DELETE`, …). |
-| `path` | Must start with `/api/v1/` (e.g. `/api/v1/quotes/{id}`). |
-| `query` | Optional query-string object. |
-| `body` | Optional JSON object or array. |
+A PDF or another file comes back as a file: `actionQuote` or `actionInvoice` with `action=download`, up to 10 MB.
 
-It returns `{"status", "body"}`; a 4xx with Invoice Ninja's validation message is returned, not raised, so the call can be corrected. Binary responses such as `/api/v1/quotes/{id}/download` PDFs come back as an embedded file. It is limited to `/api/v1/` on the configured instance with the caller's own token — no more access than the generated tools.
+## Uploads
 
-## `uploadClient`
-
-The spec documents `POST /clients/{id}/upload` with binary multipart parts, which JSON-in/JSON-out tools can't express — and its method is wrong (Invoice Ninja registers it as PUT, and PHP only parses multipart on POST). The replacement tool takes base64 content and sends a POST with a `_method: "PUT"` field.
+Every `/{id}/upload` operation is a tool (`uploadClient`, `uploadExpense`, `uploadInvoiceDocument`, …). It attaches one file to the entity:
 
 | Argument | Description |
 | --- | --- |
-| `id` | Client id. |
-| `filename` | Name to store the file under; the type is inferred from the extension. |
-| `content_base64` | Base64-encoded file contents. |
+| `id` | The entity's id. |
+| `content_base64` | The file's contents, base64-encoded, with `filename`; the type is inferred from the extension. |
+| `url` | Or an `https` URL on a host in `MCP_FETCH_ALLOWED_HOSTS`, such as a Paperless-ngx share link: the server downloads it, so the bytes never pass through the model. Redirects are not followed. |
 
-## `attachDocumentFromUrl`
-
-The server downloads a file and attaches it to any entity with a `/{id}/upload` route, so the bytes never pass through the model. Meant for clients that can't reach the upload route below, such as a claude.ai connector: pass a Paperless-ngx share link and the expense id. Only registered when `MCP_FETCH_ALLOWED_HOSTS` is set.
-
-| Argument | Description |
-| --- | --- |
-| `entity` | Collection name: `expenses`, `invoices`, `vendors`, … |
-| `id` | Entity id. |
-| `url` | `https` URL on an allowed host. Redirects are not followed. |
-| `filename` | Optional; defaults to the download's `Content-Disposition` name or the URL's last segment. |
-
-Files over 25 MB are refused. Returns `{"status", "filename", "size", "body"}` with Invoice Ninja's response.
-
-## File upload route: `POST /upload/{entity}/{id}`
-
-A plain HTTP endpoint (not an MCP tool) for attaching files to any entity that has a `/{id}/upload` route in the spec: `expenses`, `invoices`, `quotes`, `payments`, `vendors`, … Base64 inside a tool call is impractical for a receipt photo or PDF, so send the bytes directly. It needs the same `Authorization` header as the MCP endpoint, is served next to it (same host and port), and forwards the files to Invoice Ninja the way `uploadClient` does.
+A file on your disk goes over plain HTTP, with the same `Authorization` header as the MCP endpoint and the tool's name in the path:
 
 ```bash
-curl -X POST "http://localhost:8081/upload/expenses/EXPENSE_ID" \
-  -H "Authorization: YOUR_INVOICENINJA_API_TOKEN" \
-  -F "documents=@receipt.pdf"
+curl -X POST "http://localhost:8081/upload/uploadExpense?id=EXPENSE_ID" \
+  -H "Authorization: Bearer YOUR_INVOICENINJA_API_TOKEN" \
+  -F "file=@receipt.pdf"
 ```
 
-Several `documents` parts attach several files. It returns Invoice Ninja's response; an unknown entity answers `404`, no file `400`, a missing header `401`.
+Several files attach together. Files over 50 MB are refused. The answer is Invoice Ninja's; an unknown tool answers `404`, no file `400`, a missing header `401`.

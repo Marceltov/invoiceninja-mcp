@@ -27,7 +27,7 @@ This starts five services (see [`docker-compose.yaml`](docker-compose.yaml)):
 | `mysql` / `redis` | (internal only) | App datastores |
 | `invoiceninja-mcp` | http://localhost:8081/mcp | MCP endpoint (built from local `Dockerfile`) |
 
-The `invoiceninja-mcp` service uses `build: .`, so it always runs your local code. After changing anything under `app/`, rebuild with `docker compose up -d --build --wait`.
+The `invoiceninja-mcp` service is built from your checkout (`SESAMCP` names another base image). After changing anything under `config/`, rebuild with `docker compose up -d --build --wait`.
 
 Check the MCP server is up:
 
@@ -49,7 +49,7 @@ Point any MCP client at the endpoint with the dev token:
 ```bash
 claude mcp add invoiceninja-dev --transport http \
   http://localhost:8081/mcp \
-  --header "Authorization: $(cat invoiceninja.token)"
+  --header "Authorization: Bearer $(cat invoiceninja.token)"
 ```
 
 ### Resetting the fixture
@@ -64,10 +64,10 @@ python3 scripts/mint_dev_token.py
 
 ## Running the tests
 
-Tests live in `app/tests/` and come in two kinds:
+Tests live in `tests/` and come in two kinds:
 
-- **Unit tests** (`app/tests/test_*.py`) run against a mock Invoice Ninja transport — no running Invoice Ninja required.
-- **Live integration tests** (`app/tests/live/`) drive the real MCP server over HTTP against the running stack. They **auto-skip** when the MCP `/health` endpoint is unreachable.
+- **Unit tests** (`tests/test_*.py`) run against a mock Invoice Ninja transport — no running Invoice Ninja required.
+- **Live integration tests** (`tests/live/`) drive the real MCP server over HTTP against the running stack. They **auto-skip** when the MCP `/health` endpoint is unreachable.
 
 ### The easy way: `run-tests.sh`
 
@@ -84,7 +84,6 @@ It leaves the stack **stopped** at the end; run `docker compose up -d --wait` to
 ### Manually
 
 ```bash
-cd app
 uv run pytest        # or: .venv/bin/python -m pytest
 ```
 
@@ -92,4 +91,4 @@ Without the stack up, the live tests skip and the unit tests still run.
 
 ## Tools generated from the OpenAPI spec
 
-Most MCP tools are generated automatically from [`app/invoiceninja-api-docs.yaml`](app/invoiceninja-api-docs.yaml) via `FastMCP.from_openapi`. `login`/`logout` are excluded outright, and `uploadClient` is excluded and replaced with a hand-written tool that base64-decodes file content and sends it as multipart form data with a `_method: "PUT"` field, matching Invoice Ninja's actual (PUT, not POST as the spec claims) route for that endpoint (see `app/server.py`). If you special-case another endpoint, cover it with a live test under `app/tests/live/` and add its operationId to `app/tests/test_coverage.py`'s `_TESTED_OPERATIONS`.
+Everything the server does is in `config/`: `sesamcp.yaml` (spec, sign-in, what is never a tool) and `overlay.yaml` (what the spec gets wrong). What they can't express becomes a feature of [Sesamcp](https://sesamcp.marceltov.de), never code here. Cover a changed operation with a live test under `tests/live/` and add its operationId to `_TESTED_OPERATIONS` in `tests/test_coverage.py`.

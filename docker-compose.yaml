@@ -2,6 +2,8 @@
 # instance (app + nginx + mysql + redis) plus the MCP server built from local
 # source. Unlike trillium-mcp's single-container fixture, self-hosted
 # InvoiceNinja needs this many services; see CONTRIBUTING.md.
+name: invoiceninja-mcp-dev
+
 services:
   app:
     image: invoiceninja/invoiceninja-debian:latest
@@ -97,7 +99,7 @@ services:
       retries: 20
 
   invoiceninja-mcp:
-    build: .
+    build: {context: ., args: {SESAMCP: "${SESAMCP:-ghcr.io/marceltov/sesamcp:0.2.0}"}}
     restart: unless-stopped
     environment:
       INVOICENINJA_SERVER_URL: http://invoiceninja:80

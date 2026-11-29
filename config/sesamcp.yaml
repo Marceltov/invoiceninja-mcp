@@ -1,0 +1,50 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# InvoiceNinja as MCP tools, run by Sesamcp: https://sesamcp.marceltov.de/configuration/
+service_name: InvoiceNinja
+permission_hint: Settings, User Management
+
+openapi:
+  api_url: ${INVOICENINJA_SERVER_URL}
+  # InvoiceNinja names its version on every answer, even the 403 to a call without a token, and publishes
+  # its spec per release. The bundled one is an older release's.
+  spec:
+    version_url: ${INVOICENINJA_SERVER_URL}/api/v1/ping
+    version_header: X-APP-VERSION
+    template: https://raw.githubusercontent.com/invoiceninja/invoiceninja/v{version}/openapi/api-docs.yaml
+    bundled: invoiceninja-api-docs.yaml
+    wait: ${INVOICENINJA_SPEC_WAIT:-60}
+  overlays: [overlay.yaml]
+  # InvoiceNinja's developer docs call it required on API calls.
+  headers: {X-Requested-With: XMLHttpRequest}
+  # login and logout manage session tokens: a logout would cut off every client of the person.
+  never_exposed: [/api/v1/login, /api/v1/logout]
+  fetch_hosts: ${MCP_FETCH_ALLOWED_HOSTS:-}
+  fetch_private: ${MCP_FETCH_PRIVATE:-false}
+
+fields:
+  - {name: email, label: Email, autocomplete: username}
+  - {name: password, label: Password, type: password, autocomplete: current-password}
+  - {name: one_time_password, label: '2FA code (only if enabled)', autocomplete: one-time-code, inputmode: numeric}
+
+login:
+  exchange:
+    reason: [message]
+    # The login's own token is the person's shared session token, which a logout would end for every client:
+    # each connector gets a token of its own, named after it.
+    steps:
+      - request:
+          url: ${INVOICENINJA_SERVER_URL}/api/v1/login
+          headers: {X-Requested-With: XMLHttpRequest, Accept: application/json}
+          json: {email: "{email}", password: "{password}", one_time_password: "{one_time_password}"}
+        take: {session: data.0.token.token}
+      - request:
+          url: ${INVOICENINJA_SERVER_URL}/api/v1/tokens
+          headers: {X-API-TOKEN: "{session}", X-Requested-With: XMLHttpRequest, Accept: application/json}
+          json: {name: "MCP: {client_name}"}
+        take: {api_token: data.token, token_id: data.id}
+revoke:
+  method: DELETE
+  url: ${INVOICENINJA_SERVER_URL}/api/v1/tokens/{token_id}
+  headers: {X-API-TOKEN: "{api_token}", X-Requested-With: XMLHttpRequest, Accept: application/json}
+upstream_headers: {X-API-TOKEN: "{api_token}"}
+static_tokens: api_token

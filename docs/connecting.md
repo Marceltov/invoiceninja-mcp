@@ -1,6 +1,6 @@
 # Connecting clients
 
-A client can authenticate in two ways: with an Invoice Ninja API token it sends itself, or with OAuth, where it only needs the URL and you log in in the browser. OAuth needs the server configured for it, see [Configuration](configuration.md#oauth).
+A client can authenticate in two ways: with an Invoice Ninja API token it sends itself, or with OAuth, where it only needs the URL and you log in in the browser. OAuth needs a public HTTPS address, see [Configuration](configuration.md#oauth).
 
 ## With an API token
 
@@ -9,10 +9,10 @@ Create a token in Invoice Ninja (*Settings → Account Management → Integratio
 ```bash
 claude mcp add invoiceninja --scope user --transport http \
   https://your-host/mcp \
-  --header "Authorization: YOUR_INVOICENINJA_API_TOKEN"
+  --header "Authorization: Bearer YOUR_INVOICENINJA_API_TOKEN"
 ```
 
-This works in the `token` and `both` auth modes. In `both`, any bearer that does not start with `inmcp_` is forwarded to Invoice Ninja as a raw token.
+Any bearer that does not start with `sesamcp_` is forwarded to Invoice Ninja as a raw token.
 
 ## With OAuth
 
