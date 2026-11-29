@@ -72,6 +72,7 @@ nav:
           - adr/0002-treat-openapi-spec-as-hints.md
           - adr/0003-oauth-login-via-invoiceninja-password.md
           - adr/0004-oauth-through-mcp-login-oauth.md
+          - adr/0005-runs-on-sesamcp.md
   - Contributing: contributing.md
   - invoiceninja-plugin (Claude Code skills): https://invoiceninja-plugin.marceltov.de/
 
