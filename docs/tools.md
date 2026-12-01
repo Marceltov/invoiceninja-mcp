@@ -19,6 +19,8 @@ The escape hatch for fields or endpoints a generated tool can't express. Undecla
 
 It returns `{"status", "body"}`; a 4xx with Invoice Ninja's validation message is returned, not raised, so the call can be corrected. Binary responses such as `/api/v1/quotes/{id}/download` PDFs come back as an embedded file. It is limited to `/api/v1/` on the configured instance with the caller's own token — no more access than the generated tools.
 
+**Company settings:** a `PUT` with only some `settings` returns 200 and is silently ignored (seen on the dev fixture on 2026-09-29, not retested since). `GET` the company, change the keys, `PUT` the whole `settings` object, then `GET` again and compare. Invoice Ninja keeps no history of settings.
+
 ## `uploadClient`
 
 The spec documents `POST /clients/{id}/upload` with binary multipart parts, which JSON-in/JSON-out tools can't express — and its method is wrong (Invoice Ninja registers it as PUT, and PHP only parses multipart on POST). The replacement tool takes base64 content and sends a POST with a `_method: "PUT"` field.
