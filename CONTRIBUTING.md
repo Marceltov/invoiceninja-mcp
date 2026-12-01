@@ -8,6 +8,7 @@
   - [The easy way: run-tests.sh](#the-easy-way-run-testssh)
   - [Manually](#manually)
 - [Tools generated from the OpenAPI spec](#tools-generated-from-the-openapi-spec)
+- [Running Invoice Ninja's own tests](#running-invoice-ninjas-own-tests)
 
 ## Local development environment
 
@@ -93,3 +94,14 @@ Without the stack up, the live tests skip and the unit tests still run.
 ## Tools generated from the OpenAPI spec
 
 Most MCP tools are generated automatically from [`app/invoiceninja-api-docs.yaml`](app/invoiceninja-api-docs.yaml) via `FastMCP.from_openapi`. `login`/`logout` are excluded outright, and `uploadClient` is excluded and replaced with a hand-written tool that base64-decodes file content and sends it as multipart form data with a `_method: "PUT"` field, matching Invoice Ninja's actual (PUT, not POST as the spec claims) route for that endpoint (see `app/server.py`). If you special-case another endpoint, cover it with a live test under `app/tests/live/` and add its operationId to `app/tests/test_coverage.py`'s `_TESTED_OPERATIONS`.
+
+## Running Invoice Ninja's own tests
+
+For a change to Invoice Ninja upstream (a fix to its OpenAPI spec, for example), without PHP on the machine. Notes from October and November 2026, written down on 2026-12-01 and **not rerun**; they disagree in places, so check before relying on one.
+
+- Everything runs in the image `invoiceninja/invoiceninja-debian` on a Docker network of its own, next to a throwaway MySQL 8.0 or MariaDB 10.6. `phpunit.xml` forces the database settings, so pass `-e DB_CONNECTION=mysql -e DB_DATABASE=ninja`; point `DB_HOST` in `.env` at the database's container. On a fresh database run `php artisan migrate --force` and `php artisan db:seed --force` first, as upstream's CI does.
+- Never two runs against one database: the setup deadlocks. Parallel runs also share the file cache and hit the rate limit (429); `-e CACHE_DRIVER=array` avoids that.
+- Upstream's CI runs with `NINJA_ENVIRONMENT=hosted`, so test both. Hosted needs `-e AWS_EC2_METADATA_DISABLED=true -e NO_GCE_CHECK=true`, or the AWS and Google SDKs wait minutes per test for a metadata server.
+- `phpunit.xml` stops at the first failure. To see all: `vendor/bin/phpunit --no-configuration --bootstrap vendor/autoload.php <file>`.
+- The spec bundle `openapi/api-docs.yaml` is the part files concatenated. `php artisan ninja:openapi` joins them in file-system order and reorders some 20,000 lines: make each edit in the part file and in the bundle instead, then check that the bundle parses equal to a fresh build. After merging upstream, [`scripts/build-upstream-spec.php`](scripts/build-upstream-spec.php) builds it in the order of a reference file (`php build-upstream-spec.php <repo> <upstream's api-docs.yaml> <ours> <out>`).
+- `composer require` fails, because `composer.json` has a path repository only the maintainers have. Edit it by hand and recompute the lock's `content-hash` (md5 of the JSON of the sorted relevant keys).
