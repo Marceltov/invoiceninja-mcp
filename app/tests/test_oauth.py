@@ -1,4 +1,4 @@
-"""OAuth through mcp-login-oauth against a fake InvoiceNinja. The library's own
+"""OAuth through Sesamcp's sign-in against a fake InvoiceNinja. The library's own
 tests cover the OAuth machinery; these cover how this server plugs into it: the
 email/password/2FA login, the named token minted per client, deleting it (never
 /logout) on revoke, both mode and the /upload route."""

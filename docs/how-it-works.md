@@ -27,7 +27,7 @@ sequenceDiagram
 
 ## OAuth
 
-In `oauth` and `both` modes the server is also an authorization server, provided by the shared library [mcp-login-oauth](https://github.com/Marceltov/mcp-login-oauth), with an encrypted file store under `/data/oauth`. This server supplies the login check and the token clean-up; the library supplies the rest, including revocation for public clients such as claude.ai, a short delay after each failed login and login links that end after 5 failures.
+In `oauth` and `both` modes the server is also an authorization server, provided by [Sesamcp](https://github.com/Marceltov/sesamcp)'s sign-in, with an encrypted file store under `/data/oauth`. This server supplies the login check and the token clean-up; the library supplies the rest, including revocation for public clients such as claude.ai, a short delay after each failed login and login links that end after 5 failures.
 
 ```mermaid
 sequenceDiagram

@@ -14,6 +14,11 @@
 #
 # You should have received a copy of the GNU Affero General Public License along
 # with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+# Runs on Sesamcp (https://github.com/Marceltov/sesamcp): the person's token on every call, the token
+# gate, describing the tools, the error server and the sign-in come from there. This module keeps what
+# is InvoiceNinja's: its spec and the patches it needs, the login that mints a token per client, and
+# the upload, attach-from-URL and apiRequest tools.
 
 import base64
 import json
@@ -21,8 +26,6 @@ import os
 import re
 import sys
 import time
-import traceback
-from contextvars import ContextVar
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
@@ -30,24 +33,16 @@ import httpx2
 import uvicorn
 import yaml
 from fastmcp import FastMCP
-from fastmcp.server.dependencies import get_access_token
-from fastmcp.server.providers.openapi import MCPType, RouteMap
 from fastmcp.tools import ToolResult
 from fastmcp.utilities.types import File
 from key_value.aio.protocols import AsyncKeyValue
-from mcp.server.auth.routes import validate_issuer_url
 from mcp.types import TextContent
-from mcp_login_oauth import (
-    BearerPrefixMiddleware,
-    LoginClient,
-    LoginField,
-    LoginOAuthProvider,
-    LoginRejected,
-    build_store,
-)
-from pydantic import AnyHttpUrl
+from sesamcp import server as frame
+from sesamcp.signin import BearerPrefixMiddleware, LoginClient, LoginField, LoginOAuthProvider, LoginRejected, build_store
+from sesamcp.tools.auth import GrantAuth, TokenCaptureMiddleware, _incoming_auth, strip_scheme  # noqa: F401
+from sesamcp.tools.refusal import RAW
 from starlette.requests import Request
-from starlette.responses import JSONResponse, PlainTextResponse
+from starlette.responses import JSONResponse
 
 # All configuration comes from the environment so the server runs cleanly as a
 # container sidecar with no command-line arguments.
@@ -76,101 +71,23 @@ OAUTH_STORE_DIR = Path("/data/oauth")      # mount a volume at /data to keep log
 # OAuth (see build_oauth_provider). Issued codes/tokens carry this prefix so
 # a stale one is recognizably ours and never mistaken for a raw InvoiceNinja token.
 OAUTH_TOKEN_PREFIX = "inmcp_"
-# Salt of the encrypted store. "-v2" since mcp-login-oauth: entries written by the
+# Salt of the encrypted store. "-v2" since mcp-login-oauth (now Sesamcp's sign-in): entries written by the
 # old in-repo provider have another shape, so they must decrypt to misses (clients
 # log in again) rather than be read.
 OAUTH_STORE_SALT = "invoiceninja-mcp-oauth-v2"
 # InvoiceNinja's limit on a token's name.
 TOKEN_NAME_MAX = 100
 
-# Per-request holder for the incoming client Authorization header. Populated by
-# TokenCaptureMiddleware and read by InvoiceNinjaTokenAuth when calling InvoiceNinja.
-_incoming_auth: ContextVar[str | None] = ContextVar("incoming_auth", default=None)
+def headers_for(grant: dict) -> dict[str, str]:
+    """InvoiceNinja takes the raw token as X-API-TOKEN, not Authorization. X-Requested-With is set too:
+    InvoiceNinja's developer docs call it required on API calls, and it costs nothing where it isn't."""
+    return {"X-API-TOKEN": strip_scheme(grant["api_token"]), "X-Requested-With": "XMLHttpRequest"}
 
 
-class InvoiceNinjaTokenAuth(httpx2.Auth):
-    """Forward the client-supplied token to InvoiceNinja as X-API-TOKEN.
-
-    The token arrives per-request in the `_incoming_auth` contextvar (set by
-    TokenCaptureMiddleware) as a client-facing `Authorization` header value —
-    the same client-facing convention trillium-mcp's ETAPI server uses.
-    InvoiceNinja's API instead expects the raw token under a distinct
-    `X-API-TOKEN` header, so we strip a leading 'Bearer ' if present and set
-    it under that name. `X-Requested-With` is set unconditionally alongside
-    it: InvoiceNinja's developer docs describe it as required security-minded
-    header on API calls, and sending it costs nothing on requests where it
-    turns out not to be enforced.
-
-    With OAuth (see build_oauth_provider), FastMCP's request-scoped access token
-    carries the login's grant, `{"api_token": ..., "token_id": ...}`, in
-    `claims["grant"]`; otherwise the token is the raw client header.
-    """
-
-    def auth_flow(self, request: httpx2.Request):
-        access = get_access_token()
-        raw = access.claims["grant"]["api_token"] if access else _incoming_auth.get()
-        if raw and raw[:7].lower() == "bearer ":
-            raw = raw[7:].strip()
-        if not raw:
-            raise RuntimeError(
-                "No client Authorization header available for the InvoiceNinja API call."
-            )
-        request.headers["X-API-TOKEN"] = raw
-        request.headers["X-Requested-With"] = "XMLHttpRequest"
-        yield request
-
-
-class TokenCaptureMiddleware:
-    """Pure-ASGI middleware that requires a client Authorization header on the
-    MCP endpoint and stashes it for the outgoing InvoiceNinja call.
-
-    The token IS the auth: a request without one is rejected with 401 before it
-    reaches FastMCP; validity is enforced by InvoiceNinja on the actual API call.
-    Implemented at the ASGI layer (not BaseHTTPMiddleware) so it does not buffer
-    the streamable-HTTP response. The health check is always allowed.
-    """
-
-    def __init__(self, app) -> None:
-        self.app = app
-
-    async def __call__(self, scope, receive, send):
-        if scope["type"] != "http":
-            # Forward lifespan / websocket scopes untouched.
-            await self.app(scope, receive, send)
-            return
-        if scope.get("path") == HEALTH_PATH:
-            # Answered directly, without delegating into `self.app` (inner):
-            # when MCP_ALLOWED_HOSTS is set, inner's HostOriginGuardMiddleware
-            # would otherwise gate /health by Host header too, breaking the
-            # "always reachable" contract this middleware promises.
-            await send({
-                "type": "http.response.start",
-                "status": 200,
-                "headers": [(b"content-type", b"text/plain")],
-            })
-            await send({"type": "http.response.body", "body": b"ok"})
-            return
-        headers = dict(scope.get("headers") or [])
-        authorization = headers.get(b"authorization", b"").decode()
-        if not authorization:
-            await send({
-                "type": "http.response.start",
-                "status": 401,
-                "headers": [
-                    (b"content-type", b"application/json"),
-                    (b"www-authenticate", b"Bearer"),
-                ],
-            })
-            await send({
-                "type": "http.response.body",
-                "body": b'{"error":"missing Authorization header"}',
-            })
-            return
-        token = _incoming_auth.set(authorization)
-        try:
-            await self.app(scope, receive, send)
-        finally:
-            _incoming_auth.reset(token)
+def InvoiceNinjaTokenAuth() -> GrantAuth:  # noqa: N802 — the name the tests use
+    """Every call to InvoiceNinja carries the signed-in person's token (sesamcp's GrantAuth): the
+    OAuth grant's `api_token`, or in token mode the raw client header."""
+    return GrantAuth(headers_for, static_variable="api_token")
 
 
 def _invoiceninja_error(response: httpx2.Response) -> str:
@@ -467,55 +384,19 @@ def resolve_spec(server_url: str) -> dict:
     return load_spec(DEFAULT_SPEC)
 
 
-def register_health(mcp: FastMCP) -> None:
-    """Add an unauthenticated health endpoint for container healthchecks."""
-
-    @mcp.custom_route(HEALTH_PATH, methods=["GET"])
-    async def health(_request: Request):
-        return PlainTextResponse("ok")
-
-
 def resolve_auth_mode() -> str:
-    """Pick token / oauth / both from the environment.
-
-    Unset MCP_AUTH_MODE means `both` when OAuth is configured, else `token` with
-    a warning -- so an existing deployment keeps working after an image update.
-    An explicit oauth/both without its config is an error (-> startup_error).
-    """
-    mode = os.environ.get(AUTH_MODE_ENV, "").strip().lower()
-    missing = [
-        v for v in (BASE_URL_ENV, OAUTH_SECRET_ENV) if not os.environ.get(v, "").strip()
-    ]
-    if not mode:
-        if missing:
-            print(f"OAuth disabled: {' and '.join(missing)} not set; accepting raw "
-                  f"API tokens only.", file=sys.stderr)
-            return "token"
-        return "both"
-    if mode not in AUTH_MODES:
-        raise RuntimeError(
-            f"{AUTH_MODE_ENV}={mode!r} is invalid; use one of {', '.join(AUTH_MODES)}."
-        )
-    if mode != "token" and missing:
-        raise RuntimeError(f"{AUTH_MODE_ENV}={mode} requires {' and '.join(missing)}.")
-    return mode
+    """token / oauth / both from MCP_AUTH_MODE (sesamcp.server.resolve_auth_mode): unset means `both`
+    when OAuth is configured, else `token`, so an existing deployment keeps working after an update."""
+    return frame.resolve_auth_mode(os.environ)
 
 
 def validate_base_url() -> str:
-    """MCP_BASE_URL without a trailing slash; must be a valid OAuth issuer."""
-    base_url = os.environ[BASE_URL_ENV].strip().rstrip("/")
-    try:
-        validate_issuer_url(AnyHttpUrl(base_url))
-    except ValueError as e:
-        raise RuntimeError(
-            f"{BASE_URL_ENV}={base_url!r} is not a valid OAuth issuer: {e} "
-            f"(OAuth needs HTTPS; plain http is only allowed for localhost)."
-        ) from e
-    return base_url
+    """MCP_BASE_URL as an OAuth issuer: HTTPS, or plain http for localhost only."""
+    return frame.validate_base_url(os.environ[BASE_URL_ENV])
 
 
 def build_oauth_store() -> AsyncKeyValue:
-    """Fernet-encrypted file store under OAUTH_STORE_DIR (mcp-login-oauth)."""
+    """Fernet-encrypted file store under OAUTH_STORE_DIR (Sesamcp's sign-in)."""
     return build_store(OAUTH_STORE_DIR, os.environ[OAUTH_SECRET_ENV], OAUTH_STORE_SALT)
 
 
@@ -544,7 +425,7 @@ def build_oauth_provider(
     store: AsyncKeyValue | None = None,
 ) -> LoginOAuthProvider:
     """OAuth whose login is the InvoiceNinja email, password and 2FA code
-    (mcp-login-oauth).
+    (Sesamcp's sign-in).
 
     The login mints a dedicated API token named `MCP: <client name>`, so each
     client is visible and revocable in InvoiceNinja; that token and its id are
@@ -644,6 +525,7 @@ def register_upload_route(mcp: FastMCP, client: httpx2.AsyncClient, spec: dict) 
         response = await client.post(
             f"/api/v1/{entity}/{id_}/upload",
             files=[*files, ("_method", (None, "PUT"))],
+            extensions=RAW,  # InvoiceNinja's answer, 401/403 included, is this route's answer
         )
         return JSONResponse(
             response.json() if response.headers.get("content-type", "").startswith("application/json")
@@ -726,6 +608,7 @@ def register_attach_from_url_tool(
         response = await client.post(
             f"/api/v1/{entity}/{id}/upload",
             files=[("documents[]", (name, content, content_type)), ("_method", (None, "PUT"))],
+            extensions=RAW,  # the status comes back as data
         )
         try:
             body = response.json()
@@ -794,7 +677,7 @@ def register_api_request_tool(mcp: FastMCP, client: httpx2.AsyncClient) -> None:
             raise ValueError(f"method must be one of {_API_METHODS}")
         if not path.startswith("/api/v1/") or ".." in path:
             raise ValueError("path must start with /api/v1/ and not contain '..'")
-        response = await client.request(method, path, params=query, json=body)
+        response = await client.request(method, path, params=query, json=body, extensions=RAW)
         content_type = response.headers.get("content-type", "").split(";")[0].strip()
         if _is_binary(content_type):
             return _binary_result(response, content_type)
@@ -849,97 +732,44 @@ def build_server(
     auth: LoginOAuthProvider | None = None,
     fetcher: httpx2.AsyncClient | None = None,
 ) -> FastMCP:
-    """Load the local OpenAPI spec and turn every documented InvoiceNinja
-    endpoint into a FastMCP tool. The API token is supplied per request by the
-    client (see TokenCaptureMiddleware / InvoiceNinjaTokenAuth), so no token
-    is read here.
+    """Every documented InvoiceNinja endpoint as a tool (sesamcp.server.build_server), plus the
+    hand-written ones. The token comes per request from the client (InvoiceNinjaTokenAuth).
 
-    `client` (and `fetcher`, the download client of attachDocumentFromUrl)
-    are injectable for testing; in production the default client
-    targets INVOICENINJA_SERVER_URL and authenticates from the per-request
-    contextvar. `auth` enables OAuth; None keeps plain token pass-through.
-    """
+    `client` (and `fetcher`, the download client of attachDocumentFromUrl) are injectable for testing;
+    in production the client targets INVOICENINJA_SERVER_URL. `auth` enables OAuth; None keeps plain
+    token pass-through."""
     if client is None:
-        # No /api/v1 suffix here: unlike trillium-mcp's ETAPI spec (whose
-        # path keys are relative, e.g. "/notes/{id}", with "/etapi" carried
-        # only by the base URL), InvoiceNinja's spec path keys already
-        # include the full "/api/v1/..." prefix (e.g. "/api/v1/clients").
-        # httpx's base_url + relative-path concatenation would double it up
-        # to "/api/v1/api/v1/clients" if we appended it here too.
+        # No /api/v1 suffix: InvoiceNinja's spec paths already carry it ("/api/v1/clients").
         server_url = os.environ.get(SERVER_ENV, DEFAULT_SERVER_URL).rstrip("/")
-        client = httpx2.AsyncClient(
-            base_url=server_url, auth=InvoiceNinjaTokenAuth(), timeout=60
-        )
-
+        client = httpx2.AsyncClient(base_url=server_url, timeout=60)
     if spec is None:
         spec = load_spec(Path(os.environ.get(SPEC_ENV, str(DEFAULT_SPEC))))
 
-    # login/logout manage InvoiceNinja session tokens, but an MCP client
-    # already authenticates via the Authorization header -- an LLM has no
-    # reason to mint a token from a password, and calling logout would
-    # invalidate its own credential. uploadClient is excluded and replaced
-    # because FastMCP can't express real binary file bytes in its JSON
-    # tool schema (see register_upload_client_tool).
-    # validate_output=False: the spec's response schemas don't match what
-    # InvoiceNinja actually returns (e.g. Client.country_id typed integer,
-    # returned as "276"; dates typed "date", returned as ""), so strict
-    # validation rejected real responses on read tools like getClients.
-    mcp = FastMCP.from_openapi(
-        openapi_spec=spec,
-        client=client,
-        auth=auth,
-        name="InvoiceNinja MCP",
-        validate_output=False,
-        route_maps=[
-            RouteMap(
-                methods=["POST"],
-                pattern=r"/(login|logout)$",
-                mcp_type=MCPType.EXCLUDE,
-            ),
-            RouteMap(
-                methods=["POST"],
-                pattern=r"/clients/\{id\}/upload$",
-                mcp_type=MCPType.EXCLUDE,
-            ),
-        ],
-    )
-    register_upload_client_tool(mcp, client)
-    register_upload_route(mcp, client, spec)
-    register_attach_from_url_tool(mcp, client, spec, fetcher)
-    register_api_request_tool(mcp, client)
-    register_health(mcp)
-    return mcp
+    def extra(mcp: FastMCP, client: httpx2.AsyncClient) -> None:
+        register_upload_client_tool(mcp, client)
+        register_upload_route(mcp, client, spec)
+        register_attach_from_url_tool(mcp, client, spec, fetcher)
+        register_api_request_tool(mcp, client)
+
+    # Never tools: login/logout manage session tokens (an MCP client already authenticates, and logout
+    # would invalidate its own credential). uploadClient is replaced: FastMCP can't carry file bytes in a
+    # JSON tool schema (register_upload_client_tool). validate_output stays off in Sesamcp: the spec's
+    # response schemas don't match what InvoiceNinja returns (country_id typed integer, returned "276").
+    return frame.build_server(
+        name="InvoiceNinja MCP", service_name="InvoiceNinja", spec=spec, headers_for=headers_for,
+        static_variable="api_token", client=client, auth=auth, toolsets=None,
+        never_exposed=NEVER_EXPOSED, replaced=REPLACED_PATHS, extra=extra,
+        permission_hint="Settings, User Management")
+
+
+# Operations that never become tools, and the one replaced by a hand-written tool.
+NEVER_EXPOSED = ("/api/v1/login", "/api/v1/logout")
+REPLACED_PATHS = ("/api/v1/clients/{id}/upload",)
 
 
 def build_error_server(error: BaseException) -> FastMCP:
-    """Stand-in MCP server that reports a startup failure over a live
-    connection instead of dying with an opaque error. Only reachable if the
-    bundled OpenAPI spec is missing or unparseable.
-    """
-    summary = str(error).strip() or error.__class__.__name__
-    detail = "".join(
-        traceback.format_exception(type(error), error, error.__traceback__)
-    ).strip()
-    instructions = (
-        f"This InvoiceNinja MCP server FAILED TO START and exposes no "
-        f"InvoiceNinja tools.\n\nReason: {summary}\n\nThe bundled OpenAPI spec "
-        f"could not be loaded, or the auth configuration is invalid. Call the `startup_error` tool for the full error."
-    )
-    mcp = FastMCP(
-        name="InvoiceNinja MCP (startup failed)",
-        instructions=instructions,
-    )
-    register_health(mcp)
-
-    @mcp.tool
-    def startup_error() -> str:
-        """Explain why this InvoiceNinja MCP server failed to start."""
-        return (
-            "The InvoiceNinja MCP server failed to start, so no InvoiceNinja "
-            f"tools are available.\n\n--- Full error ---\n{detail}"
-        )
-
-    return mcp
+    """A stand-in that reports a startup failure (a spec that won't load, an invalid auth setting)."""
+    return frame.build_error_server("InvoiceNinja MCP", error)
 
 
 class UploadAuthMiddleware:
@@ -957,8 +787,7 @@ class UploadAuthMiddleware:
             await self.app(scope, receive, send)
             return
         raw = dict(scope.get("headers") or []).get(b"authorization", b"").decode()
-        if raw[:7].lower() == "bearer ":
-            raw = raw[7:].strip()
+        raw = strip_scheme(raw)
         found = await self.provider.verify_token(raw) if raw else None
         if found is None:
             await JSONResponse(
@@ -974,7 +803,8 @@ class UploadAuthMiddleware:
 
 
 def wrap_app(inner, mode: str, auth=None):
-    """Put the auth-mode's ASGI gate in front of FastMCP's app."""
+    """The auth mode's gate in front of FastMCP's app, for tests that build `inner` themselves; serve()
+    gets the same from sesamcp.server.build_http_app plus UploadAuthMiddleware."""
     if mode == "token":
         return TokenCaptureMiddleware(inner)
     if mode == "both":
@@ -983,29 +813,17 @@ def wrap_app(inner, mode: str, auth=None):
 
 
 def serve(mcp: FastMCP, mode: str = "token") -> None:
-    """Serve an MCP server over streamable HTTP, using the MCP_* environment
-    configuration. In `token` mode TokenCaptureMiddleware gates the endpoint;
-    otherwise FastMCP's OAuth middleware does (see build_oauth_provider)."""
+    """Serve over streamable HTTP with the MCP_* environment (sesamcp.server.build_http_app), with
+    UploadAuthMiddleware in front in oauth and both mode."""
     host = os.environ.get(MCP_HOST_ENV, DEFAULT_HOST)
     port = int(os.environ.get(MCP_PORT_ENV, DEFAULT_PORT))
     path = os.environ.get(MCP_PATH_ENV, DEFAULT_PATH)
-
-    allowed = os.environ.get(MCP_ALLOWED_HOSTS_ENV, "").strip()
-    if allowed:
-        hosts = [h.strip() for h in allowed.split(",") if h.strip()]
-        inner = mcp.http_app(path=path, allowed_hosts=hosts, host_origin_protection=True)
-        print(f"Host protection ON; allowed hosts (plus localhost): {hosts}",
-              file=sys.stderr)
-    else:
-        inner = mcp.http_app(path=path, host_origin_protection=False)
-        print(f"Host protection OFF (any Host accepted) -- set "
-              f"{MCP_ALLOWED_HOSTS_ENV} to restrict.", file=sys.stderr)
-    app = wrap_app(inner, mode, mcp.auth)
-
-    print(f"Serving InvoiceNinja MCP on http://{host}:{port}{path} "
-          + (f"(client supplies the API token via the Authorization header)"
-          if mode == "token" else f"(auth mode: {mode})"),
-          file=sys.stderr)
+    hosts = [h.strip() for h in os.environ.get(MCP_ALLOWED_HOSTS_ENV, "").split(",") if h.strip()]
+    app = frame.build_http_app(mcp, mode, path=path, allowed_hosts=hosts or None)
+    if mode != "token":
+        app = UploadAuthMiddleware(app, mcp.auth)
+    print(f"Serving InvoiceNinja MCP on http://{host}:{port}{path} (auth mode: {mode}; host protection "
+          f"{'ON: ' + ', '.join(hosts) if hosts else 'OFF'})", file=sys.stderr)
     uvicorn.run(app, host=host, port=port)
 
 

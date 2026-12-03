@@ -50,12 +50,8 @@ def _host_protected_app():
     below).
     """
     mcp = server.build_server()
-    inner = mcp.http_app(
-        path=server.DEFAULT_PATH,
-        allowed_hosts=["allowed.example.com"],
-        host_origin_protection=True,
-    )
-    return server.TokenCaptureMiddleware(inner)
+    return server.frame.build_http_app(mcp, "token", path=server.DEFAULT_PATH,
+                                       allowed_hosts=["allowed.example.com"])
 
 
 def test_mismatched_host_is_rejected_on_mcp_path():
