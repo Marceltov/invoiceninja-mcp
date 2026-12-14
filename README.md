@@ -1,5 +1,8 @@
 # Invoice Ninja MCP server
 
+> [!IMPORTANT]
+> **Archived on 2026-12-14.** This server is no longer maintained. Its successor is **[SesaMCP](https://github.com/Marceltov/sesamcp)** ([docs](https://marceltov.github.io/sesamcp/)), which makes the same tools from Invoice Ninja's OpenAPI spec with a config file instead of code, signs each person in with their own Invoice Ninja login, and can offer the operations through discovery (`search_tools` and call tools) instead of hundreds of tools.
+
 A standalone [MCP](https://modelcontextprotocol.io) server that exposes the [Invoice Ninja](https://invoiceninja.com) v5 REST API as MCP tools. It runs as a **container sidecar** next to your Invoice Ninja instance: nearly every documented API endpoint is turned into an MCP tool at startup via `FastMCP.from_openapi` (**377 tools** against Invoice Ninja 5.13.43, generated from the spec's 379 documented operations — `storeInvoice`, `getClients`, `showInvoice`, `storeClient`, …; the session endpoints `login`/`logout` are excluded), served over streamable **HTTP** so any MCP client connects to it by URL.
 
 Invoice Ninja's published API spec is inaccurate in places (missing fields, wrong types, over-strict required lists), so the generated tools treat it as a hint: request bodies require nothing up front and responses aren't validated against it — Invoice Ninja's own validation errors come back instead. For anything a generated tool can't express, the **`apiRequest`** tool calls any `/api/v1/...` endpoint directly with your token.

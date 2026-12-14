@@ -1,5 +1,8 @@
 # Invoice Ninja MCP
 
+!!! warning "Archived"
+    **Archived on 2026-12-14.** This server is no longer maintained. Its successor is **[SesaMCP](https://github.com/Marceltov/sesamcp)** ([docs](https://marceltov.github.io/sesamcp/)), which makes the same tools from Invoice Ninja's OpenAPI spec with a config file instead of code, signs each person in with their own Invoice Ninja login, and can offer the operations through discovery (`search_tools` and call tools) instead of hundreds of tools.
+
 A standalone [MCP](https://modelcontextprotocol.io) server that exposes the [Invoice Ninja](https://invoiceninja.com) v5 REST API as MCP tools, so any MCP client (Claude Code, Claude Desktop, …) can manage clients, invoices, quotes, payments and more.
 
 It runs as a **container sidecar** next to your Invoice Ninja instance and serves **streamable HTTP**. Nearly every documented API endpoint becomes a tool at startup: **377 tools** against Invoice Ninja 5.13.43, generated from the spec's 379 operations (`login`/`logout` are excluded).
